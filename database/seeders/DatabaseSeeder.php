@@ -2,24 +2,25 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
+use App\Models\Event;
+use App\Models\Participant;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
-        // User::factory(10)->create();
+        $participants = Participant::factory()->count(30)->create();
+        $events = Event::factory()->count(20)->create();
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        foreach ($events as $event) {
+            $jumlah = rand(0, min($event->kuota, 15));
+
+            $attach = $participants->shuffle()->take($jumlah)
+                ->mapWithKeys(fn ($p) => [$p->id => ['hadir' => (bool) rand(0, 1)]])
+                ->all();
+
+            $event->participants()->attach($attach);
+        }
     }
 }
