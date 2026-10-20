@@ -2,42 +2,50 @@
 
 use App\Models\Event;
 use Livewire\Attributes\Computed;
-use Livewire\Attributes\Validate;
 use Livewire\Component;
 use Livewire\WithPagination;
 
-new class extends Component
-{
+new class extends Component {
     use WithPagination;
 
     public string $search = '';
+
     public bool $showForm = false;
     public ?int $eventId = null;
 
-    #[Validate('required|string|max:255')]
     public string $nama = '';
-
-    #[Validate('nullable|string|max:2000')]
     public string $deskripsi = '';
-
-    #[Validate('required|date')]
     public string $tanggal = '';
-
-    #[Validate('required|string|max:255')]
     public string $lokasi = '';
+    public ?int $kuota = null;
 
-    #[Validate('required|integer|min:1|max:10000')]
-    public string $kuota = '';
+    protected function rules(): array
+    {
+        // T2: kuota tidak boleh lebih kecil dari jumlah pendaftar saat ini
+        $minKuota = 1;
+        if ($this->eventId) {
+            $minKuota = max(1, Event::findOrFail($this->eventId)->participants()->count());
+        }
+
+        return [
+            'nama' => ['required', 'string', 'max:150'],
+            'deskripsi' => ['nullable', 'string', 'max:1000'],
+            'tanggal' => ['required', 'date'],
+            'lokasi' => ['required', 'string', 'max:150'],
+            'kuota' => ['required', 'integer', 'min:' . $minKuota, 'max:10000'],
+        ];
+    }
 
     protected function messages(): array
     {
         return [
             'required' => ':attribute wajib diisi.',
+            'date' => ':attribute harus berupa tanggal yang valid.',
+            'integer' => ':attribute harus berupa angka bulat.',
             'nama.max' => 'Nama event maksimal :max karakter.',
+            'deskripsi.max' => 'Deskripsi maksimal :max karakter.',
             'lokasi.max' => 'Lokasi maksimal :max karakter.',
-            'tanggal.date' => 'Format tanggal tidak valid.',
-            'kuota.integer' => 'Kuota harus berupa angka bulat.',
-            'kuota.min' => 'Kuota minimal :min.',
+            'kuota.min' => 'Kuota minimal :min (tidak boleh kurang dari jumlah pendaftar saat ini).',
             'kuota.max' => 'Kuota maksimal :max.',
         ];
     }
@@ -64,7 +72,7 @@ new class extends Component
         return Event::query()
             ->withCount([
                 'participants',
-                // withCount bersyarat: hanya peserta yang hadir
+                // T3: hitung yang hadir saja (withCount bersyarat pada kolom pivot)
                 'participants as hadir_count' => fn ($q) => $q->where('event_participant.hadir', true),
             ])
             ->when($this->search !== '', function ($q) {
@@ -73,7 +81,7 @@ new class extends Component
                       ->orWhere('lokasi', 'like', "%{$this->search}%");
                 });
             })
-            ->latest('tanggal')
+            ->orderByDesc('tanggal')
             ->paginate(8);
     }
 
@@ -87,48 +95,39 @@ new class extends Component
     {
         $event = Event::findOrFail($id);
 
-        $this->resetForm();
+        $this->resetValidation();
         $this->eventId = $event->id;
         $this->nama = $event->nama;
         $this->deskripsi = $event->deskripsi ?? '';
-        $this->tanggal = $event->tanggal->format('Y-m-d\TH:i');
+        $this->tanggal = $event->tanggal->format('Y-m-d');
         $this->lokasi = $event->lokasi;
-        $this->kuota = (string) $event->kuota;
+        $this->kuota = $event->kuota;
         $this->showForm = true;
     }
 
-    public function simpan(): void
+    public function save(): void
     {
         $data = $this->validate();
 
         if ($this->eventId) {
-            $event = Event::findOrFail($this->eventId);
-            $jumlah = $event->participants()->count();
-
-            // T2: kuota tidak boleh lebih kecil dari jumlah pendaftar
-            if ((int) $data['kuota'] < $jumlah) {
-                $this->addError('kuota', "Kuota tidak boleh lebih kecil dari jumlah pendaftar ($jumlah orang).");
-                return;
-            }
-
-            $event->update($data);
-            $pesan = 'Event berhasil diperbarui.';
+            Event::findOrFail($this->eventId)->update($data);
+            session()->flash('success', 'Event berhasil diperbarui.');
         } else {
             Event::create($data);
-            $pesan = 'Event berhasil ditambahkan.';
+            session()->flash('success', 'Event berhasil ditambahkan.');
         }
 
-        $this->tutupForm();
-        session()->flash('sukses', $pesan);
+        $this->closeForm();
     }
 
-    public function hapus(int $id): void
+    public function delete(int $id): void
     {
         Event::findOrFail($id)->delete();
-        session()->flash('sukses', 'Event berhasil dihapus.');
+        $this->resetPage();
+        session()->flash('success', 'Event berhasil dihapus.');
     }
 
-    public function tutupForm(): void
+    public function closeForm(): void
     {
         $this->resetForm();
         $this->showForm = false;
@@ -142,36 +141,33 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-4">
-    <div class="flex flex-wrap gap-3 justify-between items-center">
+<div>
+    <div class="mb-4 flex items-center justify-between">
         <h1 class="text-2xl font-bold">Daftar Event</h1>
-        <button wire:click="create" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">
+        <button wire:click="create" class="rounded bg-indigo-600 px-4 py-2 text-white hover:bg-indigo-700">
             + Tambah Event
         </button>
     </div>
 
-    @if (session('sukses'))
-        <div class="bg-green-100 border border-green-300 text-green-800 px-4 py-2 rounded">
-            {{ session('sukses') }}
-        </div>
-    @endif
+    @include('partials.flash')
 
-    <input type="search" wire:model.live.debounce.300ms="search"
-           placeholder="Cari nama atau lokasi event..."
-           class="w-full border rounded px-3 py-2">
+    <div class="mb-3 flex items-center gap-3">
+        <input type="text" wire:model.live.debounce.300ms="search"
+               placeholder="Cari nama / lokasi event..."
+               class="w-full max-w-sm rounded border px-3 py-2">
+        <span wire:loading wire:target="search" class="text-sm text-gray-500">Memuat...</span>
+    </div>
 
-    <div wire:loading wire:target="search" class="text-sm text-gray-500">Mencari...</div>
-
-    <div class="bg-white rounded-lg shadow overflow-x-auto">
-        <table class="w-full text-sm">
-            <thead class="bg-gray-100 text-left">
+    <div class="overflow-x-auto rounded bg-white shadow">
+        <table class="w-full text-left text-sm">
+            <thead class="bg-gray-100 text-gray-600">
                 <tr>
-                    <th class="p-3">Event</th>
-                    <th class="p-3">Tanggal</th>
-                    <th class="p-3">Lokasi</th>
-                    <th class="p-3">Terdaftar</th>
-                    <th class="p-3">Kehadiran</th>
-                    <th class="p-3 text-right">Aksi</th>
+                    <th class="px-4 py-2">Nama</th>
+                    <th class="px-4 py-2">Tanggal</th>
+                    <th class="px-4 py-2">Lokasi</th>
+                    <th class="px-4 py-2">Terdaftar / Kuota</th>
+                    <th class="px-4 py-2">Kehadiran</th>
+                    <th class="px-4 py-2">Aksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -182,81 +178,75 @@ new class extends Component
                             : 0;
                     @endphp
                     <tr wire:key="event-{{ $event->id }}" class="border-t">
-                        <td class="p-3 font-medium">{{ $event->nama }}</td>
-                        <td class="p-3">{{ $event->tanggal->translatedFormat('d M Y H:i') }}</td>
-                        <td class="p-3">{{ $event->lokasi }}</td>
-                        <td class="p-3">{{ $event->participants_count }} / {{ $event->kuota }}</td>
-                        <td class="p-3">
-                            <div class="flex items-center gap-2">
-                                <div class="w-20 h-2 bg-gray-200 rounded">
-                                    <div class="h-2 bg-green-500 rounded" style="width: {{ $persen }}%"></div>
-                                </div>
-                                <span>{{ $persen }}% ({{ $event->hadir_count }}/{{ $event->participants_count }})</span>
-                            </div>
-                        </td>
-                        <td class="p-3 text-right space-x-2 whitespace-nowrap">
+                        <td class="px-4 py-2 font-medium">{{ $event->nama }}</td>
+                        <td class="px-4 py-2">{{ $event->tanggal->format('d/m/Y') }}</td>
+                        <td class="px-4 py-2">{{ $event->lokasi }}</td>
+                        <td class="px-4 py-2">{{ $event->participants_count }} / {{ $event->kuota }}</td>
+                        <td class="px-4 py-2">{{ $persen }}% ({{ $event->hadir_count }} hadir)</td>
+                        <td class="space-x-2 px-4 py-2">
                             <a href="{{ route('events.show', $event) }}" wire:navigate class="text-indigo-600 hover:underline">Detail</a>
                             <button wire:click="edit({{ $event->id }})" class="text-amber-600 hover:underline">Edit</button>
-                            <button wire:click="hapus({{ $event->id }})"
-                                    wire:confirm="Yakin ingin menghapus event '{{ $event->nama }}'?"
+                            <button wire:click="delete({{ $event->id }})"
+                                    wire:confirm="Yakin menghapus event '{{ $event->nama }}'?"
                                     class="text-red-600 hover:underline">Hapus</button>
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="p-6 text-center text-gray-500">Belum ada event.</td></tr>
+                    <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500">Tidak ada event.</td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
 
-    {{ $this->events->links() }}
+    <div class="mt-4">{{ $this->events->links() }}</div>
 
-    {{-- Modal form --}}
     @if ($showForm)
-        <div class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-            <form wire:submit="simpan" class="bg-white rounded-lg shadow-xl w-full max-w-lg p-6 space-y-4">
-                <h2 class="text-xl font-bold">{{ $eventId ? 'Edit Event' : 'Tambah Event' }}</h2>
+        <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50 p-4">
+            <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow">
+                <h2 class="mb-4 text-lg font-semibold">{{ $eventId ? 'Edit Event' : 'Tambah Event' }}</h2>
 
-                <div>
-                    <label class="block text-sm font-medium">Nama event</label>
-                    <input type="text" wire:model="nama" class="w-full border rounded px-3 py-2">
-                    @error('nama') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
-                </div>
-
-                <div>
-                    <label class="block text-sm font-medium">Deskripsi</label>
-                    <textarea wire:model="deskripsi" rows="3" class="w-full border rounded px-3 py-2"></textarea>
-                    @error('deskripsi') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
-                </div>
-
-                <div class="grid grid-cols-2 gap-3">
+                <form wire:submit="save" class="space-y-3">
                     <div>
-                        <label class="block text-sm font-medium">Tanggal</label>
-                        <input type="datetime-local" wire:model="tanggal" class="w-full border rounded px-3 py-2">
-                        @error('tanggal') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
+                        <label class="block text-sm font-medium">Nama Event</label>
+                        <input type="text" wire:model="nama" class="mt-1 w-full rounded border px-3 py-2">
+                        @error('nama') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
                     </div>
+
                     <div>
-                        <label class="block text-sm font-medium">Kuota</label>
-                        <input type="number" wire:model="kuota" class="w-full border rounded px-3 py-2">
-                        @error('kuota') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
+                        <label class="block text-sm font-medium">Deskripsi</label>
+                        <textarea wire:model="deskripsi" rows="3" class="mt-1 w-full rounded border px-3 py-2"></textarea>
+                        @error('deskripsi') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
                     </div>
-                </div>
 
-                <div>
-                    <label class="block text-sm font-medium">Lokasi</label>
-                    <input type="text" wire:model="lokasi" class="w-full border rounded px-3 py-2">
-                    @error('lokasi') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
-                </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-sm font-medium">Tanggal</label>
+                            <input type="date" wire:model="tanggal" class="mt-1 w-full rounded border px-3 py-2">
+                            @error('tanggal') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium">Kuota</label>
+                            <input type="number" wire:model="kuota" class="mt-1 w-full rounded border px-3 py-2">
+                            @error('kuota') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                    </div>
 
-                <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" wire:click="tutupForm" class="px-4 py-2 border rounded">Batal</button>
-                    <button type="submit" wire:loading.attr="disabled" wire:target="simpan"
-                            class="px-4 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">
-                        <span wire:loading.remove wire:target="simpan">Simpan</span>
-                        <span wire:loading wire:target="simpan">Menyimpan...</span>
-                    </button>
-                </div>
-            </form>
+                    <div>
+                        <label class="block text-sm font-medium">Lokasi</label>
+                        <input type="text" wire:model="lokasi" class="mt-1 w-full rounded border px-3 py-2">
+                        @error('lokasi') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
+                    </div>
+
+                    <div class="flex items-center justify-end gap-2 pt-2">
+                        <span wire:loading wire:target="save" class="text-sm text-gray-500">Menyimpan...</span>
+                        <button type="button" wire:click="closeForm" class="rounded border px-4 py-2">Batal</button>
+                        <button type="submit" wire:loading.attr="disabled" wire:target="save"
+                                class="rounded bg-indigo-600 px-4 py-2 text-white disabled:opacity-50">
+                            Simpan
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     @endif
 </div>
