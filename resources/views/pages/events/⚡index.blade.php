@@ -185,7 +185,7 @@ new class extends Component {
         </div>
         <div class="h-3 w-full overflow-hidden rounded bg-gray-200">
             <div class="h-3 {{ $this->sisaKuota === 0 ? 'bg-red-500' : 'bg-indigo-600' }}"
-                 style="width: {{ $this->persenTerisi }}%"></div>
+                 @style(['width: ' . $this->persenTerisi . '%'])
         </div>
         @if ($this->sisaKuota === 0)
             <p class="mt-1 text-sm text-red-600">Kuota penuh, pendaftaran ditutup.</p>

@@ -170,7 +170,7 @@ new class extends Component
             </div>
             <div class="h-3 bg-gray-200 rounded">
                 <div class="h-3 rounded {{ $this->persenKuota >= 100 ? 'bg-red-500' : 'bg-indigo-500' }}"
-                     style="width: {{ min($this->persenKuota, 100) }}%"></div>
+                     @style(['width: ' . $this->persenTerisi . '%'])></div>
             </div>
         </div>
     </div>
